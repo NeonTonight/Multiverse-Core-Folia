@@ -65,6 +65,19 @@ public final class AsyncAttempt<T, F extends FailureReason> {
     }
 
     /**
+     * Creates an {@link AsyncAttempt} from a future that already resolves to an {@link Attempt}.
+     *
+     * @param future The future to wrap.
+     * @param <T> The type of the successful result.
+     * @param <F> The type representing failure reasons.
+     * @return An instance of {@link AsyncAttempt}.
+     */
+    public static <T, F extends FailureReason> AsyncAttempt<T, F> fromFuture(
+            CompletableFuture<Attempt<T, F>> future) {
+        return new AsyncAttempt<>(future);
+    }
+
+    /**
      * Creates a successful {@link AsyncAttempt} with a {@code null} result.
      *
      * @param <F> The type representing failure reasons.
@@ -206,6 +219,15 @@ public final class AsyncAttempt<T, F extends FailureReason> {
      */
     public Attempt<T, F> toAttempt() {
         return future.join();
+    }
+
+    /**
+     * Gets the future backing this asynchronous attempt.
+     *
+     * @return The backing future.
+     */
+    public CompletableFuture<Attempt<T, F>> toCompletableFuture() {
+        return future;
     }
 
     CompletableFuture<Attempt<T, F>> getFuture() {

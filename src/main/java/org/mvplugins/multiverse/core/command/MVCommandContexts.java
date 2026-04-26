@@ -42,6 +42,7 @@ import org.mvplugins.multiverse.core.exceptions.command.MVInvalidCommandArgument
 import org.mvplugins.multiverse.core.locale.message.Message;
 import org.mvplugins.multiverse.core.utils.PlayerFinder;
 import org.mvplugins.multiverse.core.utils.REPatterns;
+import org.mvplugins.multiverse.core.utils.compatibility.BukkitCompatibility;
 import org.mvplugins.multiverse.core.world.LoadedMultiverseWorld;
 import org.mvplugins.multiverse.core.world.MultiverseWorld;
 import org.mvplugins.multiverse.core.world.WorldManager;
@@ -329,7 +330,7 @@ public class MVCommandContexts extends PaperCommandContexts {
                 rest = split[1];
             } else if (sender instanceof Player) {
                 sourceLoc = ((Player)sender).getLocation();
-                world = sourceLoc.getWorld().getName();
+                world = BukkitCompatibility.getWorldIdentifier(sourceLoc.getWorld());
                 rest = split[0];
             } else {
                 if (!(sender instanceof BlockCommandSender)) {
@@ -337,7 +338,7 @@ public class MVCommandContexts extends PaperCommandContexts {
                 }
 
                 sourceLoc = ((BlockCommandSender)sender).getBlock().getLocation();
-                world = sourceLoc.getWorld().getName();
+                world = BukkitCompatibility.getWorldIdentifier(sourceLoc.getWorld());
                 rest = split[0];
             }
 
@@ -358,7 +359,7 @@ public class MVCommandContexts extends PaperCommandContexts {
                 }
 
                 if (x != null && y != null && z != null) {
-                    World worldObj = Bukkit.getWorld(world);
+                    World worldObj = BukkitCompatibility.getWorldByNameOrKey(world).getOrNull();
                     if (worldObj == null) {
                         throw new InvalidCommandArgument(MinecraftMessageKeys.INVALID_WORLD, new String[0]);
                     } else if (split.length >= 5) {

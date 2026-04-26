@@ -93,6 +93,10 @@ public final class WorldManager {
             "uid.dat", "session.lock", // All pre 26.1 format
             "data/paper/metadata.dat"  // New papermc format for 26.1+
     );
+    private static final String UNSUPPORTED_WORLD_CREATION_ERROR = "Runtime world creation is not supported by this "
+            + "server implementation. On Folia, worlds must be loaded by the server before Multiverse can manage "
+            + "them. Create/load the world before startup and import it after it is already loaded, or use Paper "
+            + "for dynamic world creation.";
 
     private static final DimensionFormat DEFAULT_NETHER_FORMAT = new DimensionFormat("%overworld%_nether");
     private static final DimensionFormat DEFAULT_END_FORMAT = new DimensionFormat("%overworld%_the_end");
@@ -195,7 +199,7 @@ public final class WorldManager {
     private void importExistingWorlds() {
         Map<String, World> bukkitWorlds = Bukkit.getWorlds()
                 .stream()
-                .collect(Collectors.toMap(World::getName, Function.identity()));
+                .collect(Collectors.toMap(BukkitCompatibility::getWorldIdentifier, Function.identity()));
 
         serverProperties.getLevelName().peek(overworldName -> {
             World overworld = bukkitWorlds.remove(overworldName);
@@ -216,13 +220,15 @@ public final class WorldManager {
 
     private void importExistingBukkitWorld(World bukkitWorld) {
         Option.of(bukkitWorld)
-                .filter(world -> !isWorld(world.getName()))
+                .filter(world -> !isWorld(BukkitCompatibility.getWorldIdentifier(world)))
                 .map(world -> importWorld(
-                        ImportWorldOptions.worldName(world.getName())
+                        ImportWorldOptions.worldName(BukkitCompatibility.getWorldIdentifier(world))
                                 .environment(world.getEnvironment())
-                                .generator(generatorProvider.getDefaultGeneratorForWorld(world.getName())))
+                                .generator(generatorProvider.getDefaultGeneratorForWorld(
+                                        BukkitCompatibility.getWorldIdentifier(world))))
                         .onFailure(failure ->
-                                Logging.severe("Failed to import world %s: %s", world.getName(), failure))
+                                Logging.severe("Failed to import world %s: %s",
+                                        BukkitCompatibility.getWorldIdentifier(world), failure))
                         .onSuccess(newMVWorld ->
                                 Logging.fine("Imported existing world %s", newMVWorld.getName())));
     }
@@ -308,7 +314,7 @@ public final class WorldManager {
         } else if (isWorld(worldName)) {
             return worldActionResult(ImportFailureReason.WORLD_EXIST_UNLOADED, worldName);
         }
-        return Option.of(Bukkit.getWorld(worldName))
+        return BukkitCompatibility.getWorldByNameOrKey(worldName)
                 .map(bukkitWorld -> doImportBukkitWorld(options, bukkitWorld))
                 .getOrElse(() -> validateImportWorldOptions(options).mapAttempt(this::doImportWorld));
     }
@@ -383,7 +389,8 @@ public final class WorldManager {
      */
     private LoadedMultiverseWorld newLoadedMultiverseWorld(
             @NotNull World world, @Nullable String generator, @Nullable String biome, boolean adjustSpawn) {
-        WorldConfig worldConfig = worldsConfigManager.addWorldConfig(world.getName());
+        String worldName = BukkitCompatibility.getWorldIdentifier(world);
+        WorldConfig worldConfig = worldsConfigManager.addWorldConfig(worldName);
 
         // Properties from multiverse input
         worldConfig.setAdjustSpawn(adjustSpawn);
@@ -397,8 +404,9 @@ public final class WorldManager {
 
         worldConfig.save();
 
-        newMultiverseWorld(world.getName(), worldConfig);
+        newMultiverseWorld(worldName, worldConfig);
         LoadedMultiverseWorld loadedWorld = new LoadedMultiverseWorld(
+                worldName,
                 world,
                 worldConfig,
                 config,
@@ -406,6 +414,7 @@ public final class WorldManager {
                 locationManipulation,
                 entityPurger
         );
+        applyFriendlyAliasForCustomDimension(loadedWorld);
         loadedWorldsMap.put(loadedWorld.getName(), loadedWorld);
         saveWorldsConfig();
         pluginManager.callEvent(new MVWorldLoadedEvent(loadedWorld));
@@ -484,7 +493,7 @@ public final class WorldManager {
     private Attempt<LoadedMultiverseWorld, LoadFailureReason> doLoadWorld(@NotNull LoadWorldOptions options) {
         MultiverseWorld mvWorld = options.world();
 
-        World bukkitWorld = Bukkit.getWorld(mvWorld.getName());
+        World bukkitWorld = BukkitCompatibility.getWorldByNameOrKey(mvWorld.getName()).getOrNull();
         if (bukkitWorld != null) {
             return doLoadBukkitWorld(bukkitWorld, mvWorld);
         }
@@ -526,6 +535,7 @@ public final class WorldManager {
     private Attempt<LoadedMultiverseWorld, LoadFailureReason> newLoadedMultiverseWorld(MultiverseWorld mvWorld, World bukkitWorld) {
         WorldConfig worldConfig = worldsConfigManager.getWorldConfig(mvWorld.getName()).get(); //TODO: null check here, but logically it should never be null.
         LoadedMultiverseWorld loadedWorld = new LoadedMultiverseWorld(
+                mvWorld.getName(),
                 bukkitWorld,
                 worldConfig,
                 config,
@@ -533,10 +543,20 @@ public final class WorldManager {
                 locationManipulation,
                 entityPurger
         );
+        applyFriendlyAliasForCustomDimension(loadedWorld);
         loadedWorldsMap.put(loadedWorld.getName(), loadedWorld);
         saveWorldsConfig();
         pluginManager.callEvent(new MVWorldLoadedEvent(loadedWorld));
         return Attempt.success(loadedWorld);
+    }
+
+    private void applyFriendlyAliasForCustomDimension(LoadedMultiverseWorld world) {
+        if (!BukkitCompatibility.isCustomDimensionIdentifier(world.getName()) || !Strings.isNullOrEmpty(world.getAlias())) {
+            return;
+        }
+        String alias = BukkitCompatibility.getLocalDimensionName(world.getName());
+        world.setAlias(alias).onSuccess(ignore ->
+                Logging.fine("Set friendly alias '%s' for custom dimension '%s'", alias, world.getName()));
     }
 
     /**
@@ -791,8 +811,8 @@ public final class WorldManager {
                 loadedWorld.getBukkitWorld().peek(this::saveWorldWithFlush);
             });
         }
-        File worldFolder = BukkitCompatibility.getWorldFoldersDirectory().resolve(options.fromWorld().getName()).toFile();
-        File newWorldFolder = BukkitCompatibility.getWorldFoldersDirectory().resolve(options.newWorldName()).toFile();
+        File worldFolder = BukkitCompatibility.getWorldFolderPath(options.fromWorld().getName()).toFile();
+        File newWorldFolder = BukkitCompatibility.getWorldFolderPath(options.newWorldName()).toFile();
         return fileUtils.copyFolder(worldFolder, newWorldFolder, CLONE_IGNORE_FILES).fold(
                 exception -> worldActionResult(CloneFailureReason.COPY_FAILED,
                         options.fromWorld().getName(), exception),
@@ -951,14 +971,40 @@ public final class WorldManager {
             Logging.fine("Bukkit created world: " + world.getName());
             return world;
         }).onFailure(exception -> {
-            Logging.severe("Failed to create bukkit world: " + worldCreator.name());
-            exception.printStackTrace();
+            if (isUnsupportedWorldCreation(exception)) {
+                Logging.severe("Failed to create bukkit world '" + worldCreator.name() + "': "
+                        + UNSUPPORTED_WORLD_CREATION_ERROR);
+            } else {
+                Logging.severe("Failed to create bukkit world: " + worldCreator.name());
+                exception.printStackTrace();
+            }
         }).andFinally(() -> {
             this.loadTracker.remove(worldCreator.name());
-        }).fold(throwable -> Attempt.failure(WorldCreatorFailureReason.BUKKIT_CREATION_FAILED,
+        }).fold(throwable -> Attempt.failure(getWorldCreationFailureReason(throwable),
                         Replace.WORLD.with(worldCreator.name()),
-                        Replace.ERROR.with(throwable)),
+                        Replace.ERROR.with(getWorldCreationError(throwable))),
                 Attempt::success);
+    }
+
+    private boolean isUnsupportedWorldCreation(Throwable throwable) {
+        Throwable current = throwable;
+        while (current != null) {
+            if (current instanceof UnsupportedOperationException) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
+    }
+
+    private WorldCreatorFailureReason getWorldCreationFailureReason(Throwable throwable) {
+        return isUnsupportedWorldCreation(throwable)
+                ? WorldCreatorFailureReason.UNSUPPORTED
+                : WorldCreatorFailureReason.BUKKIT_CREATION_FAILED;
+    }
+
+    private Object getWorldCreationError(Throwable throwable) {
+        return isUnsupportedWorldCreation(throwable) ? UNSUPPORTED_WORLD_CREATION_ERROR : throwable;
     }
 
     /**
@@ -1000,14 +1046,36 @@ public final class WorldManager {
      * @return A list of all potential worlds.
      */
     public List<String> getPotentialWorlds() {
-        File[] files = BukkitCompatibility.getWorldFoldersDirectory().toFile().listFiles();
-        if (files == null) {
+        if (!BukkitCompatibility.isUsingNewDimensionStorage()) {
+            File[] files = BukkitCompatibility.getWorldFoldersDirectory().toFile().listFiles();
+            if (files == null) {
+                return Collections.emptyList();
+            }
+            return Arrays.stream(files)
+                    .filter(file -> BukkitCompatibility.getWorldByNameOrKey(file.getName()).isEmpty())
+                    .filter(worldNameChecker::isValidWorldFolder)
+                    .map(File::getName)
+                    .toList();
+        }
+
+        File dimensionsFolder = BukkitCompatibility.getWorldFoldersDirectory()
+                .getParent()
+                .toFile();
+        File[] namespaces = dimensionsFolder.listFiles(File::isDirectory);
+        if (namespaces == null) {
             return Collections.emptyList();
         }
-        return Arrays.stream(files)
-                .filter(file -> BukkitCompatibility.getWorldByNameOrKey(file.getName()).isEmpty())
+        return Arrays.stream(namespaces)
+                .flatMap(namespaceFolder -> {
+                    File[] files = namespaceFolder.listFiles(File::isDirectory);
+                    if (files == null) {
+                        return java.util.stream.Stream.<String>empty();
+                    }
+                    return Arrays.stream(files)
+                            .map(file -> namespaceFolder.getName() + ":" + file.getName());
+                })
+                .filter(worldName -> BukkitCompatibility.getWorldByNameOrKey(worldName).isEmpty())
                 .filter(worldNameChecker::isValidWorldFolder)
-                .map(File::getName)
                 .toList();
     }
 
@@ -1019,7 +1087,7 @@ public final class WorldManager {
      * @return The world if it exists.
      */
     public Option<MultiverseWorld> getWorld(@Nullable World world) {
-        return Option.of(world).map(World::getName).flatMap(this::getWorld);
+        return Option.of(world).map(BukkitCompatibility::getWorldIdentifier).flatMap(this::getWorld);
     }
 
     /**
@@ -1136,7 +1204,8 @@ public final class WorldManager {
      * @return The multiverse world if it exists.
      */
     public Option<LoadedMultiverseWorld> getLoadedWorld(@Nullable World world) {
-        return Option.of(world).flatMap(notNullWorld -> getLoadedWorld(notNullWorld.getName()));
+        return Option.of(world)
+                .flatMap(notNullWorld -> getLoadedWorld(BukkitCompatibility.getWorldIdentifier(notNullWorld)));
     }
 
     /**
@@ -1198,7 +1267,7 @@ public final class WorldManager {
      * @return True if the world is a multiverse world that is loaded.
      */
     public boolean isLoadedWorld(@Nullable World world) {
-        return world != null && isLoadedWorld(world.getName());
+        return world != null && isLoadedWorld(BukkitCompatibility.getWorldIdentifier(world));
     }
 
     /**

@@ -17,9 +17,11 @@ import org.mvplugins.multiverse.core.MultiverseCore;
 import org.mvplugins.multiverse.core.module.MultiverseModulesRegistry;
 import org.mvplugins.multiverse.core.commands.DumpsLogPoster.LogsType;
 import org.mvplugins.multiverse.core.commands.DumpsLogPoster.UploadType;
+import org.mvplugins.multiverse.core.command.CommandActivityLock;
 import org.mvplugins.multiverse.core.command.MVCommandIssuer;
 import org.mvplugins.multiverse.core.event.MVDumpsDebugInfoEvent;
 import org.mvplugins.multiverse.core.utils.FileUtils;
+import org.mvplugins.multiverse.core.utils.MultiverseScheduler;
 import org.mvplugins.multiverse.core.utils.StringFormatter;
 import org.mvplugins.multiverse.core.world.WorldManager;
 
@@ -29,27 +31,48 @@ final class DumpsService {
     private final MultiverseCore plugin;
     private final WorldManager worldManager;
     private final FileUtils fileUtils;
+    private final MultiverseScheduler scheduler;
+    private final CommandActivityLock commandActivityLock;
 
     @Inject
     DumpsService(@NotNull MultiverseCore plugin,
                  @NotNull WorldManager worldManager,
-                 @NotNull FileUtils fileUtils) {
+                 @NotNull FileUtils fileUtils,
+                 @NotNull MultiverseScheduler scheduler,
+                 @NotNull CommandActivityLock commandActivityLock) {
         this.plugin = plugin;
         this.worldManager = worldManager;
         this.fileUtils = fileUtils;
+        this.scheduler = scheduler;
+        this.commandActivityLock = commandActivityLock;
     }
 
     void postLogs(MVCommandIssuer issuer, LogsType logsType, UploadType servicesType, boolean paranoid) {
-        // Initialise and add info to the debug event
-        MVDumpsDebugInfoEvent versionEvent = createAndCallDebugInfoEvent();
-
-        // Add plugin list if user isn't paranoid
-        if (!paranoid) {
-            versionEvent.putDetailedDebugInfo("plugins.md", "# Plugins\n\n" + getPluginList());
+        if (!commandActivityLock.tryLock(issuer, "dumps upload")) {
+            return;
         }
 
-        new DumpsLogPoster(issuer, logsType, servicesType, paranoid, getLogs(), versionEvent)
-                .runTaskAsynchronously(plugin);
+        try {
+            // Initialise and add info to the debug event
+            MVDumpsDebugInfoEvent versionEvent = createAndCallDebugInfoEvent();
+
+            // Add plugin list if user isn't paranoid
+            if (!paranoid) {
+                versionEvent.putDetailedDebugInfo("plugins.md", "# Plugins\n\n" + getPluginList());
+            }
+
+            scheduler.runAsync(() -> {
+                try {
+                    new DumpsLogPoster(scheduler, issuer, logsType, servicesType, paranoid, getLogs(), versionEvent)
+                            .run();
+                } finally {
+                    commandActivityLock.unlock(issuer);
+                }
+            });
+        } catch (RuntimeException e) {
+            commandActivityLock.unlock(issuer);
+            throw e;
+        }
     }
 
     /**

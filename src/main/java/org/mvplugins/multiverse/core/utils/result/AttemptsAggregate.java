@@ -140,6 +140,22 @@ public final class AttemptsAggregate<T, F extends FailureReason> {
     }
 
     /**
+     * Gets the first concrete attempt, preferring failures when present.
+     * Empty success aggregates are converted to a successful null-valued attempt.
+     *
+     * @return The first attempt represented by this aggregate.
+     */
+    public Attempt<T, F> getFirstAttemptOrSuccess() {
+        if (!failureAttempts.isEmpty()) {
+            return failureAttempts.get(0);
+        }
+        if (!successAttempts.isEmpty()) {
+            return successAttempts.get(0);
+        }
+        return Attempt.success(null);
+    }
+
+    /**
      * Checks if there are no failed attempts or has at least one successful attempt.
      *
      * @return {@code true} if there are successful attempts, {@code false} otherwise.

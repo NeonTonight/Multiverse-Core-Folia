@@ -129,7 +129,7 @@ public final class WorldNameChecker {
             worldName = worldName.toLowerCase(Locale.ENGLISH); // namespace is case-insensitive and stored as lowercase
         }
 
-        File worldFolder = BukkitCompatibility.getWorldFoldersDirectory().resolve(worldName).toFile();
+        File worldFolder = BukkitCompatibility.getWorldFolderPath(worldName).toFile();
         return checkFolder(worldFolder);
     }
 

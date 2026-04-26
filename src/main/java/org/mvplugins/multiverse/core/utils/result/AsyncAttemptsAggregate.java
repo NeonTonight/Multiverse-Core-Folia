@@ -88,6 +88,19 @@ public final class AsyncAttemptsAggregate<T, F extends FailureReason> {
         );
     }
 
+    /**
+     * Creates an aggregate from a future that already resolves to an {@link AttemptsAggregate}.
+     *
+     * @param future The future to wrap.
+     * @param <T> The type of the successful result.
+     * @param <F> The type representing failure reasons.
+     * @return An instance of {@link AsyncAttemptsAggregate}.
+     */
+    public static <T, F extends FailureReason> AsyncAttemptsAggregate<T, F> fromFuture(
+            CompletableFuture<AttemptsAggregate<T, F>> future) {
+        return new AsyncAttemptsAggregate<>(Collections.emptyList(), future);
+    }
+
     private final List<AsyncAttempt<T, F>> attempts;
     private final CompletableFuture<AttemptsAggregate<T, F>> future;
 
@@ -114,6 +127,15 @@ public final class AsyncAttemptsAggregate<T, F extends FailureReason> {
     @ApiStatus.AvailableSince("5.1")
     public List<AsyncAttempt<T, F>> getAttempts() {
         return attempts.stream().toList();
+    }
+
+    /**
+     * Gets the future backing this asynchronous aggregate.
+     *
+     * @return The backing future.
+     */
+    public CompletableFuture<AttemptsAggregate<T, F>> toCompletableFuture() {
+        return future;
     }
 
     /**

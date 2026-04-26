@@ -20,6 +20,7 @@ import org.bukkit.util.Vector;
 import org.jetbrains.annotations.Nullable;
 import org.jvnet.hk2.annotations.Service;
 import org.mvplugins.multiverse.core.utils.REPatterns;
+import org.mvplugins.multiverse.core.utils.compatibility.BukkitCompatibility;
 import org.mvplugins.multiverse.core.world.location.UnloadedWorldLocation;
 
 /**
@@ -70,7 +71,7 @@ public final class LocationManipulation {
         }
         String worldName = location instanceof UnloadedWorldLocation unloadedWorldLocation
                 ? unloadedWorldLocation.getWorldName()
-                : Try.of(() -> location.getWorld().getName()).getOrNull();
+                : Try.of(() -> BukkitCompatibility.getWorldIdentifier(location.getWorld())).getOrNull();
         if (worldName == null) {
             return "";
         }
@@ -112,18 +113,19 @@ public final class LocationManipulation {
         // Split the whole string, format is:
         // {'world', 'x,y,z'[, 'pitch', 'yaw']}
         String[] split = REPatterns.COLON.split(locationString);
-        if (split.length < 2 || split.length > 4) { // SUPPRESS CHECKSTYLE: MagicNumberCheck
+        int xyzIndex = findXyzIndex(split);
+        if (xyzIndex < 1 || split.length - xyzIndex > 3) { // SUPPRESS CHECKSTYLE: MagicNumberCheck
             return null;
         }
         // Split the xyz string, format is:
         // {'x', 'y', 'z'}
-        String[] xyzsplit = REPatterns.COMMA.split(split[1]);
+        String[] xyzsplit = REPatterns.COMMA.split(split[xyzIndex]);
         if (xyzsplit.length != 3) {
             return null;
         }
 
         // Verify the world is valid
-        String worldName = split[0];
+        String worldName = String.join(":", java.util.Arrays.copyOfRange(split, 0, xyzIndex));
         if (Strings.isNullOrEmpty(worldName)) {
             return null;
         }
@@ -131,16 +133,25 @@ public final class LocationManipulation {
         try {
             float pitch = 0;
             float yaw = 0;
-            if (split.length >= 3) {
-                yaw = (float) Double.parseDouble(split[2]);
+            if (split.length - xyzIndex >= 2) {
+                yaw = (float) Double.parseDouble(split[xyzIndex + 1]);
             }
-            if (split.length == 4) { // SUPPRESS CHECKSTYLE: MagicNumberCheck
-                pitch = (float) Double.parseDouble(split[3]);
+            if (split.length - xyzIndex == 3) { // SUPPRESS CHECKSTYLE: MagicNumberCheck
+                pitch = (float) Double.parseDouble(split[xyzIndex + 2]);
             }
             return new UnloadedWorldLocation(worldName, Double.parseDouble(xyzsplit[0]), Double.parseDouble(xyzsplit[1]), Double.parseDouble(xyzsplit[2]), yaw, pitch);
         } catch (NumberFormatException e) {
             return null;
         }
+    }
+
+    private int findXyzIndex(String[] split) {
+        for (int i = 0; i < split.length; i++) {
+            if (REPatterns.COMMA.split(split[i]).length == 3) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     /**

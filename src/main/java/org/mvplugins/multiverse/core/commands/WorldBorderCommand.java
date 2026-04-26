@@ -7,11 +7,14 @@ import co.aikar.commands.annotation.Optional;
 import co.aikar.commands.annotation.Subcommand;
 import co.aikar.commands.annotation.Syntax;
 import io.vavr.control.Try;
+import jakarta.inject.Inject;
 import org.bukkit.WorldBorder;
+import org.jetbrains.annotations.NotNull;
 import org.jvnet.hk2.annotations.Service;
 import org.mvplugins.multiverse.core.command.MVCommandIssuer;
 import org.mvplugins.multiverse.core.locale.MVCorei18n;
 import org.mvplugins.multiverse.core.locale.message.MessageReplacement.Replace;
+import org.mvplugins.multiverse.core.utils.MultiverseScheduler;
 import org.mvplugins.multiverse.core.world.LoadedMultiverseWorld;
 
 import java.util.function.Consumer;
@@ -22,6 +25,13 @@ import static org.mvplugins.multiverse.core.locale.message.MessageReplacement.re
 @Subcommand("worldborder")
 @CommandPermission("multiverse.core.worldborder")
 final class WorldBorderCommand extends CoreCommand {
+
+    private final MultiverseScheduler scheduler;
+
+    @Inject
+    WorldBorderCommand(@NotNull MultiverseScheduler scheduler) {
+        this.scheduler = scheduler;
+    }
 
     @Subcommand("add")
     void onWorldBorderAdd(
@@ -221,7 +231,8 @@ final class WorldBorderCommand extends CoreCommand {
     }
 
     private void worldBorderAction(MVCommandIssuer issuer, LoadedMultiverseWorld world, Consumer<WorldBorder> worldBorderAction) {
-        Try.run(() -> world.getWorldBorder().peek(worldBorderAction))
-                .onFailure(error -> issuer.sendError(error.getLocalizedMessage()));
+        scheduler.runGlobal(() -> Try.run(() -> world.getWorldBorder().peek(worldBorderAction))
+                .onFailure(error -> scheduler.runSender(issuer.getIssuer(),
+                        () -> issuer.sendError(error.getLocalizedMessage()))));
     }
 }

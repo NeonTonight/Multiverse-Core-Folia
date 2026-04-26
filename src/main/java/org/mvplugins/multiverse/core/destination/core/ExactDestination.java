@@ -22,6 +22,7 @@ import org.mvplugins.multiverse.core.destination.DestinationSuggestionPacket;
 import org.mvplugins.multiverse.core.exceptions.utils.position.PositionParseException;
 import org.mvplugins.multiverse.core.locale.MVCorei18n;
 import org.mvplugins.multiverse.core.utils.REPatterns;
+import org.mvplugins.multiverse.core.utils.compatibility.BukkitCompatibility;
 import org.mvplugins.multiverse.core.utils.position.EntityPosition;
 import org.mvplugins.multiverse.core.utils.result.Attempt;
 import org.mvplugins.multiverse.core.utils.result.FailureReason;
@@ -66,7 +67,7 @@ public final class ExactDestination implements Destination<ExactDestination, Exa
         return new ExactDestinationInstance(
                 this,
                 worldManager,
-                location.getWorld().getName(),
+                BukkitCompatibility.getWorldIdentifier(location.getWorld()),
                 EntityPosition.ofLocation(location)
         );
     }
@@ -79,15 +80,16 @@ public final class ExactDestination implements Destination<ExactDestination, Exa
             @NotNull CommandSender sender,
             @NotNull String destinationParams
     ) {
-        String[] items = REPatterns.COLON.split(destinationParams, 2);
-        if (items.length < 2) {
+        String[] items = REPatterns.COLON.split(destinationParams);
+        int positionIndex = findPositionIndex(items);
+        if (positionIndex < 1) {
             if (items[0].equals("@here")) {
                 return getLocationFromSender(sender)
                         .map(location -> Attempt.<ExactDestinationInstance, InstanceFailureReason>success(
                                 new ExactDestinationInstance(
                                         this,
                                         worldManager,
-                                        location.getWorld().getName(),
+                                        BukkitCompatibility.getWorldIdentifier(location.getWorld()),
                                         EntityPosition.ofLocation(location)
                                 )
                         ))
@@ -96,8 +98,8 @@ public final class ExactDestination implements Destination<ExactDestination, Exa
             return Attempt.failure(InstanceFailureReason.INVALID_FORMAT);
         }
 
-        String worldName = items[0];
-        String positionStr = items[1];
+        String worldName = String.join(":", java.util.Arrays.copyOfRange(items, 0, positionIndex));
+        String positionStr = String.join(":", java.util.Arrays.copyOfRange(items, positionIndex, items.length));
 
         World world = getLoadedMultiverseWorld(worldName).flatMap(LoadedMultiverseWorld::getBukkitWorld).getOrNull();
         if (world == null) {
@@ -112,6 +114,15 @@ public final class ExactDestination implements Destination<ExactDestination, Exa
         }
 
         return Attempt.success(new ExactDestinationInstance(this, worldManager, worldName, position));
+    }
+
+    private int findPositionIndex(String[] items) {
+        for (int i = 0; i < items.length; i++) {
+            if (REPatterns.COMMA.split(items[i]).length == 3) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     //TODO: Extract to a world finder class

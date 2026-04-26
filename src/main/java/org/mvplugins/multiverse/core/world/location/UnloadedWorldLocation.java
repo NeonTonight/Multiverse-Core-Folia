@@ -1,7 +1,6 @@
 package org.mvplugins.multiverse.core.world.location;
 
 import io.vavr.control.Try;
-import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Utility;
 import org.bukkit.World;
@@ -14,6 +13,8 @@ import org.jetbrains.annotations.Nullable;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
+
+import org.mvplugins.multiverse.core.utils.compatibility.BukkitCompatibility;
 
 /**
  * A location that store a world name instead of a world object.
@@ -73,7 +74,7 @@ public class UnloadedWorldLocation extends Location {
 
     @Override
     public void setWorld(@Nullable World world) {
-        this.worldName = (world == null) ? null : world.getName();
+        this.worldName = (world == null) ? null : BukkitCompatibility.getWorldIdentifier(world);
     }
 
     @Override
@@ -81,7 +82,7 @@ public class UnloadedWorldLocation extends Location {
         if (worldName == null) {
             return null;
         }
-        return Bukkit.getWorld(worldName);
+        return BukkitCompatibility.getWorldByNameOrKey(worldName).getOrNull();
     }
 
     @Override

@@ -17,6 +17,7 @@ import org.jetbrains.annotations.Nullable;
 
 import org.mvplugins.multiverse.core.config.CoreConfig;
 import org.mvplugins.multiverse.core.config.handle.StringPropertyHandle;
+import org.mvplugins.multiverse.core.utils.compatibility.BukkitCompatibility;
 import org.mvplugins.multiverse.core.utils.text.ChatTextFormatter;
 import org.mvplugins.multiverse.core.world.location.SpawnLocation;
 import org.mvplugins.multiverse.core.world.entity.EntitySpawnConfig;
@@ -568,7 +569,7 @@ public sealed class MultiverseWorld permits LoadedMultiverseWorld {
      * @return A world that exists on the server.
      */
     public @Nullable World getRespawnWorld() {
-        return Bukkit.getWorld(worldConfig.getRespawnWorld());
+        return BukkitCompatibility.getWorldByNameOrKey(worldConfig.getRespawnWorld()).getOrNull();
     }
 
     /**
@@ -579,7 +580,7 @@ public sealed class MultiverseWorld permits LoadedMultiverseWorld {
      * @return Result of setting property.
      */
     public Try<Void> setRespawnWorld(World respawnWorld) {
-        return worldConfig.setRespawnWorld(respawnWorld.getName());
+        return worldConfig.setRespawnWorld(BukkitCompatibility.getWorldIdentifier(respawnWorld));
     }
 
     /**

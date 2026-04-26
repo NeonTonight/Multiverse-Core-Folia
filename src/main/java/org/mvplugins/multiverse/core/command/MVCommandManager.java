@@ -1,6 +1,7 @@
 package org.mvplugins.multiverse.core.command;
 
 import java.util.List;
+import java.util.Set;
 
 import co.aikar.commands.BaseCommand;
 import co.aikar.commands.CommandCompletions;
@@ -24,6 +25,7 @@ import org.mvplugins.multiverse.core.command.flag.CommandFlagsManager;
 import org.mvplugins.multiverse.core.command.queue.CommandQueueManager;
 import org.mvplugins.multiverse.core.config.CoreConfig;
 import org.mvplugins.multiverse.core.locale.PluginLocales;
+import org.mvplugins.multiverse.core.utils.compatibility.BukkitCompatibility;
 import org.mvplugins.multiverse.core.world.WorldManager;
 import org.mvplugins.multiverse.core.world.helpers.WorldNameChecker;
 
@@ -33,11 +35,20 @@ import org.mvplugins.multiverse.core.world.helpers.WorldNameChecker;
 @Service
 public class MVCommandManager extends PaperCommandManager {
 
+    private static final Set<String> RUNTIME_WORLD_MANAGEMENT_COMMANDS = Set.of(
+            "CloneCommand",
+            "CreateCommand",
+            "DeleteCommand",
+            "LoadCommand",
+            "RegenCommand",
+            "UnloadCommand");
+
     private final CommandFlagsManager flagsManager;
     private final CommandQueueManager commandQueueManager;
     private final Provider<MVCommandContexts> commandContextsProvider;
     private final Provider<MVCommandCompletions> commandCompletionsProvider;
     private final MVCommandPermissions commandPermissions;
+    private final CommandActivityLock commandActivityLock;
     private final CoreConfig config;
     private final PluginLocales pluginLocales;
 
@@ -51,6 +62,7 @@ public class MVCommandManager extends PaperCommandManager {
             @NotNull WorldManager worldManager,
             @NotNull WorldNameChecker worldNameChecker,
             @NotNull MVCommandPermissions commandPermissions,
+            @NotNull CommandActivityLock commandActivityLock,
             @NotNull CoreConfig config
             ) {
         super(plugin);
@@ -59,6 +71,7 @@ public class MVCommandManager extends PaperCommandManager {
         this.commandContextsProvider = commandContextsProvider;
         this.commandCompletionsProvider = commandCompletionsProvider;
         this.commandPermissions = commandPermissions;
+        this.commandActivityLock = commandActivityLock;
         this.config = config;
         this.pluginLocales = new PluginLocales(this);
         this.locales = this.pluginLocales;
@@ -75,13 +88,14 @@ public class MVCommandManager extends PaperCommandManager {
      * @param <T>       The type of the commands
      */
     public <T extends BaseCommand> void registerAllCommands(List<T> commands) {
-        List<T> noLegacy = commands.stream().filter(command -> !(command instanceof LegacyAliasCommand)).toList();
+        List<T> supportedCommands = commands.stream().filter(this::isSupportedCommand).toList();
+        List<T> noLegacy = supportedCommands.stream().filter(command -> !(command instanceof LegacyAliasCommand)).toList();
         if (!config.getShowLegacyAliases()) {
             noLegacy.forEach(this::registerCommand);
             return;
         }
 
-        List<T> legacy = commands.stream().filter(command -> command instanceof LegacyAliasCommand).toList();
+        List<T> legacy = supportedCommands.stream().filter(command -> command instanceof LegacyAliasCommand).toList();
         List<T> noLegacyInheritance = noLegacy.stream()
                 .filter(command -> legacy.stream().noneMatch(
                         legacyAliasCommand -> command.getClass().isAssignableFrom(legacyAliasCommand.getClass())))
@@ -93,10 +107,29 @@ public class MVCommandManager extends PaperCommandManager {
 
     @Override
     public void registerCommand(BaseCommand command, boolean force) {
+        if (!isSupportedCommand(command)) {
+            return;
+        }
         if (command instanceof LegacyAliasCommand && !config.getShowLegacyAliases()) {
             return;
         }
         super.registerCommand(command, force);
+    }
+
+    private boolean isSupportedCommand(BaseCommand command) {
+        if (!BukkitCompatibility.isRuntimeWorldManagementUnsupported()) {
+            return true;
+        }
+        Class<?> commandClass = command.getClass();
+        while (commandClass != null && commandClass != Object.class) {
+            if (RUNTIME_WORLD_MANAGEMENT_COMMANDS.contains(commandClass.getSimpleName())) {
+                Logging.warning("Skipping /mv %s command because runtime world management is unsupported on Folia.",
+                        commandClass.getSimpleName().replace("Command", "").toLowerCase());
+                return false;
+            }
+            commandClass = commandClass.getSuperclass();
+        }
+        return true;
     }
 
     /**
@@ -127,6 +160,10 @@ public class MVCommandManager extends PaperCommandManager {
 
     public synchronized @NotNull MVCommandPermissions getCommandPermissions() {
         return commandPermissions;
+    }
+
+    public synchronized @NotNull CommandActivityLock getCommandActivityLock() {
+        return commandActivityLock;
     }
 
     /**

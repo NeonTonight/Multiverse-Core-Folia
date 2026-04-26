@@ -24,6 +24,7 @@ import org.mvplugins.multiverse.core.config.node.ListConfigNode;
 import org.mvplugins.multiverse.core.config.node.NodeGroup;
 import org.mvplugins.multiverse.core.economy.MVEconomist;
 import org.mvplugins.multiverse.core.utils.MaterialConverter;
+import org.mvplugins.multiverse.core.utils.MultiverseScheduler;
 import org.mvplugins.multiverse.core.world.helpers.EnforcementHandler;
 import org.mvplugins.multiverse.core.world.location.NullSpawnLocation;
 import org.mvplugins.multiverse.core.world.location.SpawnLocation;
@@ -39,12 +40,14 @@ final class WorldConfigNodes {
     private WorldManager worldManager;
     private EnforcementHandler enforcementHandler;
     private CoreConfig config;
+    private MultiverseScheduler scheduler;
     private MultiverseWorld world = null;
 
     WorldConfigNodes(@NotNull MultiverseCore multiverseCore) {
         this.worldManager = multiverseCore.getServiceLocator().getService(WorldManager.class);
         this.enforcementHandler = multiverseCore.getServiceLocator().getService(EnforcementHandler.class);
         this.config = multiverseCore.getServiceLocator().getService(CoreConfig.class);
+        this.scheduler = multiverseCore.getServiceLocator().getService(MultiverseScheduler.class);
     }
 
     MultiverseWorld getWorld() {
@@ -107,10 +110,12 @@ final class WorldConfigNodes {
             .onLoadAndChange((oldValue, newValue) -> {
                 if (!(world instanceof LoadedMultiverseWorld loadedWorld)) return;
                 loadedWorld.getBukkitWorld().peek(world -> {
-                    if (!world.isClearWeather() && !newValue) {
-                        world.setThundering(false);
-                        world.setStorm(false);
-                    }
+                    scheduler.runGlobal(() -> {
+                        if (!world.isClearWeather() && !newValue) {
+                            world.setThundering(false);
+                            world.setStorm(false);
+                        }
+                    });
                 });
             }));
 
@@ -134,7 +139,8 @@ final class WorldConfigNodes {
             .defaultValue(Difficulty.NORMAL)
             .onLoadAndChange((oldValue, newValue) -> {
                 if (!(world instanceof LoadedMultiverseWorld loadedWorld)) return;
-                loadedWorld.getBukkitWorld().peek(bukkitWorld -> bukkitWorld.setDifficulty(newValue));
+                loadedWorld.getBukkitWorld().peek(bukkitWorld ->
+                        scheduler.runGlobal(() -> bukkitWorld.setDifficulty(newValue)));
             }));
 
     final ConfigNode<Boolean> entryFeeEnabled = node(ConfigNode.builder("entry-fee.enabled", Boolean.class)
@@ -200,7 +206,8 @@ final class WorldConfigNodes {
             .defaultValue(true)
             .onLoadAndChange((oldValue, newValue) -> {
                 if (!(world instanceof LoadedMultiverseWorld loadedWorld)) return;
-                loadedWorld.getBukkitWorld().peek(bukkitWorld -> bukkitWorld.setKeepSpawnInMemory(newValue));
+                loadedWorld.getBukkitWorld().peek(bukkitWorld ->
+                        scheduler.runGlobal(() -> bukkitWorld.setKeepSpawnInMemory(newValue)));
             }));
 
     final ConfigNode<Integer> playerLimit = node(ConfigNode.builder("player-limit", Integer.class)
@@ -214,7 +221,8 @@ final class WorldConfigNodes {
             .defaultValue(true)
             .onLoadAndChange((oldValue, newValue) -> {
                 if (!(world instanceof LoadedMultiverseWorld loadedWorld)) return;
-                loadedWorld.getBukkitWorld().peek(bukkitWorld -> bukkitWorld.setPVP(newValue));
+                loadedWorld.getBukkitWorld().peek(bukkitWorld ->
+                        scheduler.runGlobal(() -> bukkitWorld.setPVP(newValue)));
             }));
 
     final ConfigNode<String> respawnWorld = node(ConfigNode.builder("respawn-world", String.class)
@@ -245,8 +253,10 @@ final class WorldConfigNodes {
                 if (!(world instanceof LoadedMultiverseWorld loadedWorld)) return;
                 if (newValue == null || newValue instanceof NullSpawnLocation) return;
                 loadedWorld.getBukkitWorld().peek(bukkitWorld -> {
-                    newValue.setWorld(bukkitWorld);
-                    bukkitWorld.setSpawnLocation(newValue);
+                    scheduler.runGlobal(() -> {
+                        newValue.setWorld(bukkitWorld);
+                        bukkitWorld.setSpawnLocation(newValue);
+                    });
                 });
             }));
 
@@ -269,7 +279,7 @@ final class WorldConfigNodes {
             })
             .onLoadAndChange((oldValue, newValue) -> {
                 newValue.setWorldRef(world);
-                newValue.applyConfigToWorld();
+                scheduler.runGlobal(newValue::applyConfigToWorld);
             }));
 
     final ConfigNode<List<String>> worldBlacklist = node(ListConfigNode.listBuilder("world-blacklist", String.class));

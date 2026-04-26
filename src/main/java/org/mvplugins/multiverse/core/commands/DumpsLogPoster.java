@@ -3,18 +3,18 @@ package org.mvplugins.multiverse.core.commands;
 import java.util.Map;
 
 import com.dumptruckman.minecraft.util.Logging;
-import org.bukkit.scheduler.BukkitRunnable;
 import org.jetbrains.annotations.NotNull;
 
 import org.mvplugins.multiverse.core.command.MVCommandIssuer;
 import org.mvplugins.multiverse.core.event.MVDumpsDebugInfoEvent;
 import org.mvplugins.multiverse.core.locale.MVCorei18n;
+import org.mvplugins.multiverse.core.utils.MultiverseScheduler;
 import org.mvplugins.multiverse.core.utils.webpaste.PasteFailedException;
 import org.mvplugins.multiverse.core.utils.webpaste.PasteService;
 import org.mvplugins.multiverse.core.utils.webpaste.PasteServiceFactory;
 import org.mvplugins.multiverse.core.utils.webpaste.PasteServiceType;
 
-final class DumpsLogPoster extends BukkitRunnable {
+final class DumpsLogPoster implements Runnable {
 
     enum UploadType {
         // BEGIN CHECKSTYLE-SUPPRESSION: JavadocVariable
@@ -42,6 +42,7 @@ final class DumpsLogPoster extends BukkitRunnable {
         MCLOGS
     }
 
+    private final MultiverseScheduler scheduler;
     private final MVCommandIssuer issuer;
     private final LogsType logsType;
     private final UploadType uploadType;
@@ -49,12 +50,14 @@ final class DumpsLogPoster extends BukkitRunnable {
     private final String logs;
     private final MVDumpsDebugInfoEvent versionEvent;
 
-    DumpsLogPoster(@NotNull MVCommandIssuer issuer,
+    DumpsLogPoster(@NotNull MultiverseScheduler scheduler,
+                   @NotNull MVCommandIssuer issuer,
                    @NotNull DumpsLogPoster.LogsType logsType,
                    @NotNull DumpsLogPoster.UploadType uploadType,
                    boolean paranoid,
                    @NotNull String logs,
                    @NotNull MVDumpsDebugInfoEvent versionEvent) {
+        this.scheduler = scheduler;
         this.issuer = issuer;
         this.logsType = logsType;
         this.uploadType = uploadType;
@@ -92,7 +95,8 @@ final class DumpsLogPoster extends BukkitRunnable {
     }
 
     private void sendDumpsUrl(String service, String url) {
-        issuer.sendInfo(MVCorei18n.DUMPS_URL_LIST, "{service}", service, "{link}", url);
+        scheduler.runSender(issuer.getIssuer(),
+                () -> issuer.sendInfo(MVCorei18n.DUMPS_URL_LIST, "{service}", service, "{link}", url));
     }
 
     private String postRawDataToMcLogs(@NotNull String rawPasteData) {

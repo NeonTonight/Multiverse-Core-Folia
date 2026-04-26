@@ -37,6 +37,7 @@ import org.mvplugins.multiverse.core.display.parsers.MapContentProvider;
 import org.mvplugins.multiverse.core.locale.MVCorei18n;
 import org.mvplugins.multiverse.core.locale.message.Message;
 import org.mvplugins.multiverse.core.locale.message.MessageReplacement.Replace;
+import org.mvplugins.multiverse.core.utils.MultiverseScheduler;
 import org.mvplugins.multiverse.core.world.LoadedMultiverseWorld;
 
 import static org.mvplugins.multiverse.core.locale.message.MessageReplacement.replace;
@@ -45,10 +46,12 @@ import static org.mvplugins.multiverse.core.locale.message.MessageReplacement.re
 class GameruleCommand extends CoreCommand {
 
     private final PageFilterFlags flags;
+    private final MultiverseScheduler scheduler;
 
     @Inject
-    GameruleCommand(@NotNull PageFilterFlags flags) {
+    GameruleCommand(@NotNull PageFilterFlags flags, @NotNull MultiverseScheduler scheduler) {
         this.flags = flags;
+        this.scheduler = scheduler;
     }
 
     @Subcommand("gamerule|rule set")
@@ -71,32 +74,43 @@ class GameruleCommand extends CoreCommand {
             @Syntax("[World or *]")
             @Description("{@@mv-core.gamerule.set.world.description}")
             LoadedMultiverseWorld[] worlds) {
+        scheduler.runGlobal(() -> doGameruleSetCommand(issuer, gamerule, gameRuleValue, worlds));
+    }
+
+    private void doGameruleSetCommand(
+            MVCommandIssuer issuer,
+            GameRule gamerule,
+            GameRuleValue gameRuleValue,
+            LoadedMultiverseWorld[] worlds) {
         Object value = gameRuleValue.value();
         boolean success = true;
         for (LoadedMultiverseWorld world : worlds) {
             // Set gamerules and add false to list if it fails
             World bukkitWorld = world.getBukkitWorld().getOrNull();
             if (bukkitWorld == null || !bukkitWorld.setGameRule(gamerule, value)) {
-                issuer.sendError(MVCorei18n.GAMERULE_SET_FAILED,
-                        Replace.GAMERULE.with(gamerule.getName()),
-                        Replace.VALUE.with(value.toString()),
-                        Replace.WORLD.with(world.getName()),
-                        replace("{type}").with(gamerule.getType().getName()));
+                scheduler.runSender(issuer.getIssuer(), () ->
+                        issuer.sendError(MVCorei18n.GAMERULE_SET_FAILED,
+                                Replace.GAMERULE.with(gamerule.getName()),
+                                Replace.VALUE.with(value.toString()),
+                                Replace.WORLD.with(world.getName()),
+                                replace("{type}").with(gamerule.getType().getName())));
                 success = false;
             }
         }
         // Tell user if it was successful
         if (success) {
             if (worlds.length == 1) {
-                issuer.sendInfo(MVCorei18n.GAMERULE_SET_SUCCESS_SINGLE,
-                        Replace.GAMERULE.with(gamerule.getName()),
-                        Replace.VALUE.with(value.toString()),
-                        Replace.WORLD.with(worlds[0].getName()));
+                scheduler.runSender(issuer.getIssuer(), () ->
+                        issuer.sendInfo(MVCorei18n.GAMERULE_SET_SUCCESS_SINGLE,
+                                Replace.GAMERULE.with(gamerule.getName()),
+                                Replace.VALUE.with(value.toString()),
+                                Replace.WORLD.with(worlds[0].getName())));
             } else if (worlds.length > 1) {
-                issuer.sendInfo(MVCorei18n.GAMERULE_SET_SUCCESS_MULTIPLE,
-                        Replace.GAMERULE.with(gamerule.getName()),
-                        Replace.VALUE.with(value.toString()),
-                        Replace.COUNT.with(String.valueOf(worlds.length)));
+                scheduler.runSender(issuer.getIssuer(), () ->
+                        issuer.sendInfo(MVCorei18n.GAMERULE_SET_SUCCESS_MULTIPLE,
+                                Replace.GAMERULE.with(gamerule.getName()),
+                                Replace.VALUE.with(value.toString()),
+                                Replace.COUNT.with(String.valueOf(worlds.length))));
             }
         }
     }
@@ -118,6 +132,11 @@ class GameruleCommand extends CoreCommand {
             @Syntax("[World or *]")
             @Description("{@@mv-core.gamerule.reset.world.description}")
             LoadedMultiverseWorld[] worlds) {
+        scheduler.runGlobal(() -> doGameruleResetCommand(issuer, gamerule, worlds));
+    }
+
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private void doGameruleResetCommand(MVCommandIssuer issuer, GameRule gamerule, LoadedMultiverseWorld[] worlds) {
         AtomicBoolean success = new AtomicBoolean(true);
         Arrays.stream(worlds)
                 .forEach(world -> world.getBukkitWorld()
@@ -125,21 +144,24 @@ class GameruleCommand extends CoreCommand {
                                 .map(value -> bukkitWorld.setGameRule(gamerule, value)))
                         .onEmpty(() -> {
                             success.set(false);
-                            issuer.sendError(MVCorei18n.GAMERULE_RESET_FAILED,
-                                    Replace.GAMERULE.with(gamerule.getName()),
-                                    Replace.WORLD.with(world.getName()));
+                            scheduler.runSender(issuer.getIssuer(), () ->
+                                    issuer.sendError(MVCorei18n.GAMERULE_RESET_FAILED,
+                                            Replace.GAMERULE.with(gamerule.getName()),
+                                            Replace.WORLD.with(world.getName())));
                         }));
 
         // Tell user if it was successful
         if (success.get()) {
             if (worlds.length == 1) {
-                issuer.sendInfo(MVCorei18n.GAMERULE_RESET_SUCCESS_SINGLE,
-                        Replace.GAMERULE.with(gamerule.getName()),
-                        Replace.WORLD.with(worlds[0].getName()));
+                scheduler.runSender(issuer.getIssuer(), () ->
+                        issuer.sendInfo(MVCorei18n.GAMERULE_RESET_SUCCESS_SINGLE,
+                                Replace.GAMERULE.with(gamerule.getName()),
+                                Replace.WORLD.with(worlds[0].getName())));
             } else if (worlds.length > 1) {
-                issuer.sendInfo(MVCorei18n.GAMERULE_RESET_SUCCESS_MULTIPLE,
-                        Replace.GAMERULE.with(gamerule.getName()),
-                        Replace.COUNT.with(String.valueOf(worlds.length)));
+                scheduler.runSender(issuer.getIssuer(), () ->
+                        issuer.sendInfo(MVCorei18n.GAMERULE_RESET_SUCCESS_MULTIPLE,
+                                Replace.GAMERULE.with(gamerule.getName()),
+                                Replace.COUNT.with(String.valueOf(worlds.length))));
             }
         }
     }
@@ -163,16 +185,21 @@ class GameruleCommand extends CoreCommand {
             String[] flagArray) {
         ParsedCommandFlags parsedFlags = flags.parse(flagArray);
 
-        ContentDisplay.create()
-                .addContent(MapContentProvider.forContent(getGameRuleMap(world.getBukkitWorld().getOrNull()))
-                        .withKeyColor(ChatColor.AQUA)
-                        .withValueColor(ChatColor.WHITE))
-                .withSendHandler(PagedSendHandler.create()
-                        .withHeader(this.getListTitle(world.getBukkitWorld().getOrNull()))
-                        .doPagination(true)
-                        .withTargetPage(parsedFlags.flagValue(flags.page, 1))
-                        .withFilter(parsedFlags.flagValue(flags.filter, DefaultContentFilter.get())))
-                .send(issuer);
+        scheduler.runGlobal(() -> {
+            World bukkitWorld = world.getBukkitWorld().getOrNull();
+            Map<String, String> gameRuleMap = getGameRuleMap(bukkitWorld);
+            Message listTitle = getListTitle(bukkitWorld);
+            scheduler.runSender(issuer.getIssuer(), () -> ContentDisplay.create()
+                    .addContent(MapContentProvider.forContent(gameRuleMap)
+                            .withKeyColor(ChatColor.AQUA)
+                            .withValueColor(ChatColor.WHITE))
+                    .withSendHandler(PagedSendHandler.create()
+                            .withHeader(listTitle)
+                            .doPagination(true)
+                            .withTargetPage(parsedFlags.flagValue(flags.page, 1))
+                            .withFilter(parsedFlags.flagValue(flags.filter, DefaultContentFilter.get())))
+                    .send(issuer));
+        });
     }
 
     /**
@@ -209,8 +236,8 @@ class GameruleCommand extends CoreCommand {
     @Service
     private static final class LegacyAlias extends GameruleCommand implements LegacyAliasCommand {
         @Inject
-        LegacyAlias(@NotNull PageFilterFlags flags) {
-            super(flags);
+        LegacyAlias(@NotNull PageFilterFlags flags, @NotNull MultiverseScheduler scheduler) {
+            super(flags, scheduler);
         }
 
         @Override

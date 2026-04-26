@@ -64,14 +64,26 @@ public final class WorldDestination implements Destination<WorldDestination, Wor
             @NotNull CommandSender sender,
             @NotNull String destinationParams
     ) {
-        String[] items = REPatterns.COLON.split(destinationParams, 3);
-        String worldName = items[0];
+        String worldName = destinationParams;
+        String direction = null;
+
+        MultiverseWorld exactWorld = getMultiverseWorld(destinationParams);
+        if (exactWorld == null) {
+            int directionSeparator = destinationParams.lastIndexOf(':');
+            if (directionSeparator > 0) {
+                String worldPart = destinationParams.substring(0, directionSeparator);
+                if (getMultiverseWorld(worldPart) != null) {
+                    worldName = worldPart;
+                    direction = destinationParams.substring(directionSeparator + 1);
+                }
+            }
+        }
+
         MultiverseWorld world = getMultiverseWorld(worldName);
         if (world == null) {
             return Attempt.failure(InstanceFailureReason.WORLD_NOT_FOUND, Replace.WORLD.with(worldName));
         }
 
-        String direction = (items.length == 2) ? items[1] : null;
         float yaw = direction != null ? this.locationManipulation.getYaw(direction) : -1;
 
         return Attempt.success(new WorldDestinationInstance(this, world, direction, yaw));

@@ -2,10 +2,8 @@ package org.mvplugins.multiverse.core.teleportation;
 
 import co.aikar.commands.BukkitCommandIssuer;
 import com.dumptruckman.minecraft.util.Logging;
-import io.papermc.lib.PaperLib;
 import io.vavr.control.Either;
 import io.vavr.control.Try;
-import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Entity;
@@ -17,12 +15,15 @@ import org.jetbrains.annotations.Nullable;
 import org.mvplugins.multiverse.core.MultiverseCore;
 import org.mvplugins.multiverse.core.destination.DestinationInstance;
 import org.mvplugins.multiverse.core.event.MVTeleportDestinationEvent;
+import org.mvplugins.multiverse.core.utils.MultiverseScheduler;
 import org.mvplugins.multiverse.core.utils.result.AsyncAttempt;
 import org.mvplugins.multiverse.core.utils.result.AsyncAttemptsAggregate;
+import org.mvplugins.multiverse.core.utils.result.AttemptsAggregate;
 import org.mvplugins.multiverse.core.utils.result.Attempt;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 
 /**
  * Teleports one or more entity safely to a location.
@@ -34,6 +35,7 @@ public final class AsyncSafetyTeleporterAction {
     private final BlockSafety blockSafety;
     private final TeleportQueue teleportQueue;
     private final PluginManager pluginManager;
+    private final MultiverseScheduler scheduler;
 
     private final @NotNull Either<Location, DestinationInstance<?, ?>> locationOrDestination;
     private boolean checkSafety;
@@ -45,11 +47,13 @@ public final class AsyncSafetyTeleporterAction {
             @NotNull BlockSafety blockSafety,
             @NotNull TeleportQueue teleportQueue,
             @NotNull PluginManager pluginManager,
+            @NotNull MultiverseScheduler scheduler,
             @NotNull Either<Location, DestinationInstance<?, ?>> locationOrDestination) {
         this.multiverseCore = multiverseCore;
         this.blockSafety = blockSafety;
         this.teleportQueue = teleportQueue;
         this.pluginManager = pluginManager;
+        this.scheduler = scheduler;
         this.locationOrDestination = locationOrDestination;
         this.checkSafety = locationOrDestination.fold(
                 location -> true,
@@ -125,20 +129,27 @@ public final class AsyncSafetyTeleporterAction {
     @ApiStatus.AvailableSince("5.1")
     public AsyncAttemptsAggregate<Void, TeleportFailureReason> teleportSingle(@NotNull Entity teleportee) {
         var localTeleporter = this.teleporter == null ? teleportee : this.teleporter;
+        String localTeleporterName = localTeleporter.getName();
+        String teleporteePlayerName = teleportee instanceof Player player ? player.getName() : null;
 
-        return getLocation(teleportee).mapAttempt(this::doSafetyCheck)
-                .onSuccess(() -> {
-                    if (teleportee instanceof Player player) {
-                        this.teleportQueue.addToQueue(localTeleporter, player);
+        return AsyncAttemptsAggregate.fromFuture(AsyncAttempt.fromAttempt(getLocation(teleportee))
+                .mapAsyncAttempt(this::doSafetyCheck)
+                .toCompletableFuture()
+                .thenCompose(locationAttempt -> {
+                    if (locationAttempt.isFailure()) {
+                        return CompletableFuture.completedFuture(AttemptsAggregate.allOf(
+                                Attempt.<Void, TeleportFailureReason>failure(locationAttempt.getFailureReason())));
                     }
-                })
-                .transform(
-                        location -> doAsyncTeleport(teleportee, location),
-                        failure -> AsyncAttemptsAggregate.allOf(AsyncAttempt.failure(failure))
-                )
+                    return doAsyncTeleportOnEntityThread(
+                            teleportee,
+                            locationAttempt.get(),
+                            localTeleporterName,
+                            teleporteePlayerName)
+                            .toCompletableFuture();
+                }))
                 .thenRun(() -> {
-                    if (teleportee instanceof Player player) {
-                        this.teleportQueue.popFromQueue(player.getName());
+                    if (teleporteePlayerName != null) {
+                        this.teleportQueue.popFromQueue(teleporteePlayerName);
                     }
                 });
     }
@@ -155,7 +166,8 @@ public final class AsyncSafetyTeleporterAction {
     @Deprecated(forRemoval = true, since = "5.1")
     @ApiStatus.ScheduledForRemoval(inVersion = "6.0")
     public AsyncAttempt<Void, TeleportFailureReason> teleport(@NotNull Entity teleportee) {
-        return teleportSingle(teleportee).getAttempts().get(0);
+        return AsyncAttempt.fromFuture(teleportSingle(teleportee).toCompletableFuture()
+                .thenApply(AttemptsAggregate::getFirstAttemptOrSuccess));
     }
 
     private Attempt<Location, TeleportFailureReason> getLocation(@NotNull Entity teleportee) {
@@ -188,15 +200,67 @@ public final class AsyncSafetyTeleporterAction {
         return parseLocation(destination.getLocation(teleportee).getOrNull());
     }
 
-    private Attempt<Location, TeleportFailureReason> doSafetyCheck(@NotNull Location location) {
+    private AsyncAttempt<Location, TeleportFailureReason> doSafetyCheck(@NotNull Location location) {
         if (!this.checkSafety) {
-            return Attempt.success(location);
+            return AsyncAttempt.fromAttempt(Attempt.success(location));
         }
-        Location safeLocation = blockSafety.findSafeSpawnLocation(location);
-        if (safeLocation == null) {
-            return Attempt.failure(TeleportFailureReason.UNSAFE_LOCATION);
+
+        CompletableFuture<Attempt<Location, TeleportFailureReason>> future = new CompletableFuture<>();
+        try {
+            scheduler.runRegion(location, () -> {
+                try {
+                    Location safeLocation = blockSafety.findSafeSpawnLocation(location);
+                    future.complete(safeLocation == null
+                            ? Attempt.failure(TeleportFailureReason.UNSAFE_LOCATION)
+                            : Attempt.success(safeLocation));
+                } catch (Throwable throwable) {
+                    Logging.warning("Failed to check teleport safety at %s: %s", location, throwable.getMessage());
+                    throwable.printStackTrace();
+                    future.complete(Attempt.failure(TeleportFailureReason.TELEPORT_FAILED_EXCEPTION));
+                }
+            });
+        } catch (Throwable throwable) {
+            Logging.warning("Failed to schedule teleport safety check at %s: %s", location, throwable.getMessage());
+            future.complete(Attempt.failure(TeleportFailureReason.TELEPORT_FAILED_EXCEPTION));
         }
-        return Attempt.success(safeLocation);
+        return AsyncAttempt.fromFuture(future);
+    }
+
+    private AsyncAttemptsAggregate<Void, TeleportFailureReason> doAsyncTeleportOnEntityThread(
+            @NotNull Entity teleportee,
+            @NotNull Location location,
+            @NotNull String localTeleporterName,
+            @Nullable String teleporteePlayerName
+    ) {
+        CompletableFuture<AttemptsAggregate<Void, TeleportFailureReason>> future = new CompletableFuture<>();
+        boolean scheduled = scheduler.runEntity(teleportee, () -> {
+            try {
+                if (teleporteePlayerName != null) {
+                    this.teleportQueue.addToQueue(localTeleporterName, teleporteePlayerName);
+                }
+                doAsyncTeleport(teleportee, location).toCompletableFuture()
+                        .whenComplete((aggregate, throwable) -> {
+                            if (throwable != null) {
+                                Logging.warning("Failed to teleport %s to %s: %s",
+                                        teleportee.getName(), location, throwable.getMessage());
+                                future.complete(AttemptsAggregate.allOf(Attempt.failure(
+                                        TeleportFailureReason.TELEPORT_FAILED_EXCEPTION)));
+                                return;
+                            }
+                            future.complete(aggregate);
+                        });
+            } catch (Throwable throwable) {
+                Logging.warning("Failed to prepare teleport for %s to %s: %s",
+                        teleportee.getName(), location, throwable.getMessage());
+                throwable.printStackTrace();
+                future.complete(AttemptsAggregate.allOf(Attempt.failure(
+                        TeleportFailureReason.TELEPORT_FAILED_EXCEPTION)));
+            }
+        });
+        if (!scheduled) {
+            future.complete(AttemptsAggregate.allOf(Attempt.failure(TeleportFailureReason.TELEPORT_FAILED)));
+        }
+        return AsyncAttemptsAggregate.fromFuture(future);
     }
 
     private AsyncAttemptsAggregate<Void, TeleportFailureReason> doAsyncTeleport(
@@ -244,7 +308,7 @@ public final class AsyncSafetyTeleporterAction {
         return AsyncAttemptsAggregate.allOfAggregate(toTeleport.stream()
                         .map(passenger -> doAsyncTeleport(passenger, location))
                         .toList())
-                .onSuccess(() -> Bukkit.getScheduler().runTask(multiverseCore, () -> {
+                .onSuccess(() -> scheduler.runEntity(teleportee, () -> {
                     passengers.forEach(teleportee::addPassenger);
                     Logging.finer("Mounted %d passengers to %s", passengers.size(), teleportee.getName());
                 }));
@@ -254,7 +318,7 @@ public final class AsyncSafetyTeleporterAction {
             @NotNull Entity teleportee,
             @NotNull Location location
     ) {
-        return AsyncAttempt.of(PaperLib.teleportAsync(teleportee, location), exception -> {
+        return AsyncAttempt.of(teleportee.teleportAsync(location), exception -> {
             Logging.warning("Failed to teleport %s to %s: %s",
                     teleportee.getName(), location, exception.getMessage());
             return Attempt.failure(TeleportFailureReason.TELEPORT_FAILED_EXCEPTION);
@@ -272,6 +336,6 @@ public final class AsyncSafetyTeleporterAction {
     private void applyPostTeleportVelocity(@NotNull Entity teleportee) {
         locationOrDestination.peek(destination ->
                 destination.getVelocity(teleportee).peek(velocity ->
-                        Bukkit.getScheduler().runTaskLater(multiverseCore, () -> teleportee.setVelocity(velocity), 1L)));
+                        scheduler.runEntityLater(teleportee, () -> teleportee.setVelocity(velocity), 1L)));
     }
 }

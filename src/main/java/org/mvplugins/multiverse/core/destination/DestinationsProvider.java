@@ -17,6 +17,7 @@ import org.mvplugins.multiverse.core.locale.MVCorei18n;
 import org.mvplugins.multiverse.core.permissions.CorePermissions;
 import org.mvplugins.multiverse.core.utils.result.Attempt;
 import org.mvplugins.multiverse.core.utils.result.FailureReason;
+import org.mvplugins.multiverse.core.world.WorldManager;
 
 import static org.mvplugins.multiverse.core.locale.message.MessageReplacement.replace;
 
@@ -29,10 +30,12 @@ public final class DestinationsProvider {
 
     private final Map<String, Destination<?, ?, ?>> destinationMap;
     private final CorePermissions corePermissions;
+    private final WorldManager worldManager;
 
     @Inject
-    DestinationsProvider(@NotNull CorePermissions corePermissions) {
+    DestinationsProvider(@NotNull CorePermissions corePermissions, @NotNull WorldManager worldManager) {
         this.corePermissions = corePermissions;
+        this.worldManager = worldManager;
         this.destinationMap = new HashMap<>();
     }
 
@@ -71,6 +74,13 @@ public final class DestinationsProvider {
             @NotNull CommandSender sender,
             @NotNull String destinationString
     ) {
+        if (isWorldDestination(destinationString)) {
+            Destination destination = this.getDestinationById("w");
+            if (destination != null) {
+                return destination.getDestinationInstance(sender, destinationString);
+            }
+        }
+
         String[] items = destinationString.split(SEPARATOR, 2);
 
         String idString = items[0];
@@ -93,6 +103,12 @@ public final class DestinationsProvider {
         }
 
         return destination.getDestinationInstance(sender, destinationParams);
+    }
+
+    private boolean isWorldDestination(String destinationString) {
+        return worldManager.getWorld(destinationString)
+                .orElse(() -> worldManager.getWorldByNameOrAlias(destinationString))
+                .isDefined();
     }
 
     /**

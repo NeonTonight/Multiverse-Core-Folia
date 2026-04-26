@@ -23,7 +23,7 @@ public class REPatterns {
     @ApiStatus.AvailableSince("5.4")
     public static final Pattern NAMESPACE = get("^[a-z0-9_.-]+$");
     @ApiStatus.AvailableSince("5.4")
-    public static final Pattern NAMESPACE_KEY = get("^[a-z0-9/_.-]+$");
+    public static final Pattern NAMESPACE_KEY = get("^[a-z0-9/_.-]+(:[a-z0-9/_.-]+)?$");
     public static final Pattern SEMICOLON = get(";");
     @ApiStatus.AvailableSince("5.4")
     public static final Pattern SPACE = get(" ");

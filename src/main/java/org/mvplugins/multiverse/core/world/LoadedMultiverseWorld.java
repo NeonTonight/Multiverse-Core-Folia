@@ -5,6 +5,7 @@ import java.util.UUID;
 
 import com.dumptruckman.minecraft.util.Logging;
 import io.vavr.control.Option;
+import io.vavr.control.Try;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.World;
@@ -32,6 +33,7 @@ public final class LoadedMultiverseWorld extends MultiverseWorld {
     private final EntityPurger entityPurger;
 
     LoadedMultiverseWorld(
+            @NotNull String worldName,
             @NotNull World world,
             @NotNull WorldConfig worldConfig,
             @NotNull CoreConfig config,
@@ -39,7 +41,7 @@ public final class LoadedMultiverseWorld extends MultiverseWorld {
             @NotNull LocationManipulation locationManipulation,
             @NotNull EntityPurger entityPurger
     ) {
-        super(world.getName(), worldConfig, config);
+        super(worldName, worldConfig, config);
         this.worldUid = world.getUID();
         this.blockSafety = blockSafety;
         this.locationManipulation = locationManipulation;
@@ -69,7 +71,7 @@ public final class LoadedMultiverseWorld extends MultiverseWorld {
         Location location = world.getSpawnLocation();
 
         // Verify that location was safe
-        if (blockSafety.canSpawnAtLocationSafely(location)) {
+        if (canReadSpawnSafety(location)) {
             return location;
         }
 
@@ -84,7 +86,7 @@ public final class LoadedMultiverseWorld extends MultiverseWorld {
         // The location is not safe, so we need to find a better one.
         Logging.warning("Spawn location from world.dat file was unsafe. Adjusting...");
         Logging.warning("Original Location: " + locationManipulation.strCoordsRaw(location));
-        Location newSpawn = blockSafety.findSafeSpawnLocation(location);
+        Location newSpawn = findSafeSpawnLocation(location);
         // I think we could also do this, as I think this is what Notch does.
         // Not sure how it will work in the nether...
         //Location newSpawn = this.spawnLocation.getWorld().getHighestBlockAt(this.spawnLocation).getLocation();
@@ -96,8 +98,7 @@ public final class LoadedMultiverseWorld extends MultiverseWorld {
 
         // If it's a standard end world, let's check in a better place:
         Logging.fine("Checking for a safe location using top block...");
-        Location newerSpawn;
-        newerSpawn = blockSafety.getTopBlock(new Location(world, 0, 0, 0));
+        Location newerSpawn = getTopBlock(world);
         if (newerSpawn != null) {
             Logging.info("New Spawn for '%s' is located at: %s",
                     this.getName(), locationManipulation.locationToString(newerSpawn));
@@ -106,6 +107,33 @@ public final class LoadedMultiverseWorld extends MultiverseWorld {
 
         Logging.severe("Safe spawn NOT found!!!");
         return location;
+    }
+
+    private boolean canReadSpawnSafety(Location location) {
+        return Try.of(() -> blockSafety.canSpawnAtLocationSafely(location))
+                .onFailure(error -> Logging.warning(
+                        "Unable to verify spawn safety for '%s' during world load. Keeping the existing spawn for now. %s",
+                        getName(),
+                        error.getMessage()))
+                .getOrElse(true);
+    }
+
+    private Location findSafeSpawnLocation(Location location) {
+        return Try.of(() -> blockSafety.findSafeSpawnLocation(location))
+                .onFailure(error -> Logging.warning(
+                        "Unable to search for a safe spawn for '%s' during world load. %s",
+                        getName(),
+                        error.getMessage()))
+                .getOrNull();
+    }
+
+    private Location getTopBlock(World world) {
+        return Try.of(() -> blockSafety.getTopBlock(new Location(world, 0, 0, 0)))
+                .onFailure(error -> Logging.warning(
+                        "Unable to search top blocks for a safe spawn for '%s' during world load. %s",
+                        getName(),
+                        error.getMessage()))
+                .getOrNull();
     }
 
     private void purgeEntitiesOnLoad() {

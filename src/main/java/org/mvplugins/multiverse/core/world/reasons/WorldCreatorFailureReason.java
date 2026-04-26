@@ -24,6 +24,11 @@ public enum WorldCreatorFailureReason implements FailureReason {
      * Chunk generator parsed is invalid and thrown an exception.
      */
     BUKKIT_CREATION_FAILED(MVCorei18n.WORLDCREATOR_BUKKITCREATIONFAILED),
+
+    /**
+     * Bukkit runtime world creation/loading is not supported by this server implementation.
+     */
+    UNSUPPORTED(MVCorei18n.WORLDCREATOR_UNSUPPORTED),
     ;
 
     private final MessageKeyProvider message;
