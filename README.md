@@ -30,6 +30,76 @@ Now it's time to create your very own Multiverse server, do check out our [Wiki]
 
 We have a cool new website hosting our Wiki: https://mvplugins.org
 
+## Folia support in this build
+
+This build includes an experimental Folia compatibility layer for Minecraft 1.21.x servers.
+Folia does not work like normal Bukkit/Paper: there is no single main server thread that can safely touch every
+world, chunk, player, and server setting. Work must run on the correct Folia thread:
+
+* player and entity work runs on that entity's scheduler
+* block, chunk, and location checks run on the destination region scheduler
+* server-wide settings, such as gamerules and world border changes, run on the global region scheduler
+* slow external work, such as dumps or HTTP requests, runs asynchronously and then returns to the correct scheduler
+
+Because of this, this build also locks a command sender while a Multiverse async command is still finishing. For example,
+if a player starts a teleport that needs async work, that same player cannot immediately run another Multiverse command
+until the first command completes. This avoids duplicate actions and helps reduce abuse around delayed teleport/economy
+flows.
+
+### Folia custom dimensions
+
+Folia does not support Multiverse's old runtime world creation/loading flow through Bukkit's `WorldCreator#createWorld`.
+Commands that depend on that behavior are intentionally unavailable on Folia:
+
+* `/mv create`
+* `/mv load`
+* `/mv unload`
+* `/mv delete`
+* `/mv regen`
+* `/mv clone`
+
+Instead, this build supports a custom-dimension workflow. A dimension must be prepared before restart, loaded by the
+server during startup, and then imported into Multiverse after the restart.
+
+Example: importing an existing overworld-style folder named `bdworld` as `neon:bdworld`.
+
+1. Put the `bdworld` folder beside your normal server world folders.
+2. Run:
+
+   ```text
+   /mv dimension prepare bdworld neon:bdworld
+   ```
+
+3. Restart the server.
+4. Import the already-loaded dimension into Multiverse:
+
+   ```text
+   /mv dimension import neon:bdworld normal
+   ```
+
+5. Teleport to it:
+
+   ```text
+   /mvtp NeonTonight bdworld
+   /mvtp NeonTonight neon:bdworld
+   ```
+
+The `prepare` command copies world data folders such as `region`, `entities`, `poi`, and `data` into the server's
+custom dimension path and writes a datapack for that dimension. The source folder is left in place.
+
+Useful custom-dimension commands:
+
+```text
+/mv dimension list
+/mv dimension status neon:bdworld
+/mv dimension prepare bdworld neon:bdworld
+/mv dimension import neon:bdworld normal
+```
+
+After import, dimensions can use normal Multiverse configuration where the Bukkit/Folia API supports it, including
+aliases, spawn settings, gamerules, difficulty, PVP, weather behavior, world border settings, and teleport destinations.
+Runtime loading/unloading is still not supported on Folia.
+
 ## Building
 Simply build the source with Gradle:
 ```
